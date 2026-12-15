@@ -284,6 +284,72 @@ run_suite() {
     run listDictEntries "$f" ; line_absent "the quoted-key entry is gone" "$OUT" 'solvers."alpha.water.*".cAlpha'
     line_present "its sibling stayed" "$OUT" 'solvers."alpha.water.*".nAlphaCorr'
 
+    section "directives inside a value  (#eval, #calc, #codeStream, #{ #})"
+    C="$(fresh)"; f="$C/system/directives"
+    cat > "$f" <<'EOD'
+#include "params"
+endTime         #eval{ 10*$T };
+deltaT          0.01;
+quoted          #calc "2*$b; }";
+afterQuoted     1;
+inList          (#eval{1+1} 0 0);
+afterList       2;
+split
+#eval
+{
+    2*(3+1)
+};
+afterSplit      3;
+code
+#{
+    if (x) { y = "a; } // it
+#};
+afterCode       4;
+stream #codeStream
+{
+    code #{ os << "}"; { #};
+    codeOptions #{ -I. #}; // a stray }
+};
+afterStream     5;
+packedE #eval{ 1 }; packedF 6;
+sub
+{
+    #includeEtc "x"
+    v           #eval{ 1 };
+    w           7;
+}
+last            8;
+EOD
+    cp "$f" "$C/directives.orig"
+    run listDictEntries "$f"
+    eq "every entry is listed, and nothing else" \
+       "endTime deltaT quoted afterQuoted inList afterList split afterSplit code afterCode stream afterStream packedE packedF sub.v sub.w last" \
+       "$(printf '%s\n' "$OUT" | tr '\n' ' ' | sed 's/ $//')"
+    run getDictEntry "$f" endTime ; eq "get an #eval value" '#eval{ 10*$T }' "$OUT"
+    run getDictEntry "$f" inList ;  eq "get a list holding #eval" '(#eval{1+1} 0 0)' "$OUT"
+    run getDictEntry "$f" quoted ;  eq "get a #calc value" '#calc "2*$b; }"' "$OUT"
+    # replacing or deleting any of them must leave every other line as it was
+    run setDictEntry "$f" endTime 5 ; rc_is "replace an #eval value rc" 0 "$RC"
+    eq "only that value changed" "$(sed 's/#eval{ 10\*$T }/5/' "$C/directives.orig")" "$(cat "$f")"
+    for d in endTime:deltaT quoted:afterQuoted inList:afterList split:afterSplit \
+             code:afterCode stream:afterStream packedE:packedF sub.v:sub.w; do
+        cp "$C/directives.orig" "$f"
+        before=$(getDictEntry "$f" "${d#*:}")
+        run setDictEntry "$f" "${d%:*}" 99
+        run getDictEntry "$f" "${d%:*}" ; eq "replace ${d%:*}" 99 "$OUT"
+        run getDictEntry "$f" "${d#*:}" ; eq "  ${d#*:} survives it" "$before" "$OUT"
+        cp "$C/directives.orig" "$f"
+        run deleteDictEntry "$f" "${d%:*}" ; rc_is "delete ${d%:*}" 0 "$RC"
+        run getDictEntry "$f" "${d#*:}" ; eq "  ${d#*:} survives it" "$before" "$OUT"
+    done
+    # an added entry goes after the directive, not into the middle of it
+    cp "$C/directives.orig" "$f"
+    run setDictEntry "$f" endTime '#eval{ 2*$T }' ; run getDictEntry "$f" endTime
+    eq "a directive can be written as a value" '#eval{ 2*$T }' "$OUT"
+    printf 'a #eval{ 1 };\n' > "$f"
+    run setDictEntry -add "$f" b 2 ; rc_is "add after an #eval entry rc" 2 "$RC"
+    eq "the added entry follows it" "a #eval{ 1 };|b 2;|" "$(tr '\n' '|' < "$f")"
+
     section "deleteDictEntry - what it refuses"
     C="$(fresh)"; f="$C/system/testDict"
     run deleteDictEntry "$f" subDict ; rc_is "a sub-dictionary is refused" 1 "$RC"

@@ -328,7 +328,8 @@ listDictEntries  <file>                        # print every entry path
 All four share one parser, which reads the dictionary as a character stream, so
 entries and sub-dictionaries may be split across lines or packed onto one,
 separated by spaces, tabs or nothing at all. Entries inside `//` or `/* */`
-comments are ignored, as are `#include` and other `#directive` lines.
+comments are ignored, as are `#include` and other `#directive` lines. A directive
+inside a value, as in `endTime #eval{ 10*$T };`, is part of that value.
 
 `setDictEntry` does not add a missing entry, reporting it as an error instead;
 pass `-add` for dictator's behaviour. Scripts should use `setDictEntry` so that a
