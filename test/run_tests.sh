@@ -350,6 +350,52 @@ EOD
     run setDictEntry -add "$f" b 2 ; rc_is "add after an #eval entry rc" 2 "$RC"
     eq "the added entry follows it" "a #eval{ 1 };|b 2;|" "$(tr '\n' '|' < "$f")"
 
+    section "braced variables  (\${T}, \${{ expr }})"
+    f="$C/system/braced"
+    cat > "$f" <<'EOD'
+endTime         ${T};
+deltaT          0.01;
+joined          "a"${T}/b${U};
+expr            ${{ 2*${T} }};
+inList          (${T} 0 0);
+sub
+{
+    ${common};
+    v           ${T:-5};
+    w           7;
+}
+plane
+{
+    ${_plane}
+    bounds      (0 1);
+    $common     // a comment
+    "quoted.*"  1;
+    $common
+    #include    "x"
+    z           2;
+    $common
+}
+$dictName
+{
+    a           1;
+}
+wall${T} { type wall; }
+last            8;
+EOD
+    cp "$f" "$C/braced.orig"
+    run listDictEntries "$f"
+    eq "every entry is listed, and nothing else" \
+       'endTime deltaT joined expr inList sub.${common} sub.v sub.w plane.bounds plane."quoted.*" plane.z $dictName.a wall${T}.type last' \
+       "$(printf '%s\n' "$OUT" | tr '\n' ' ' | sed 's/ $//')"
+    run getDictEntry "$f" endTime ; eq "get a \${T} value" '${T}' "$OUT"
+    run getDictEntry "$f" joined ;  eq "get a value with \${T} inside" '"a"${T}/b${U}' "$OUT"
+    run getDictEntry "$f" expr ;    eq "get a \${{ }} value" '${{ 2*${T} }}' "$OUT"
+    run setDictEntry -add "$f" endTime 5 ; rc_is "-add replaces it, not duplicates it" 0 "$RC"
+    eq "only that value changed" "$(sed '1s/\${T}/5/' "$C/braced.orig")" "$(cat "$f")"
+    cp "$C/braced.orig" "$f"
+    run deleteDictEntry "$f" endTime ; rc_is "delete a \${T} entry rc" 0 "$RC"
+    eq "only that line went" "$(sed 1d "$C/braced.orig")" "$(cat "$f")"
+
     section "deleteDictEntry - what it refuses"
     C="$(fresh)"; f="$C/system/testDict"
     run deleteDictEntry "$f" subDict ; rc_is "a sub-dictionary is refused" 1 "$RC"

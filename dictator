@@ -147,6 +147,11 @@ _dictScan() (
         n = length(s)
         for (i = 1; i <= n; ) {
             c = substr(s, i, 1)
+            # A macro alone on its line, "${_plane}" or "$common", needs no
+            # terminator: whatever follows on a later line is a new entry, unless
+            # it is the terminator or the brace that makes the macro a dict name
+            if (nl && nTok == 1 && c !~ /[ \t\r\n]/ && c != term && c != dopen &&
+                substr(s, i, lc) != lcom && substr(s, i, bo) != bopen) nTok = 0
             if (substr(s, i, lc) == lcom || (c == "#" && !nTok && !pd)) {
                 # A comment, or a #directive standing where an entry would start
                 while (i <= n && substr(s, i, 1) != "\n") i++
@@ -165,10 +170,11 @@ _dictScan() (
                 j = index(substr(s, i + bo), bclose)
                 i = j ? i + bo + j - 1 + length(bclose) : n + 1
             } else if (c ~ /[ \t\r\n]/) {
+                if (c == "\n" && nTok == 1 && substr(s, kS, 1) == "$") nl = 1
                 i++
             } else if (c == "\"") {                               # quoted name: one token
                 j = index(substr(s, i + 1), "\""); e = j ? i + j : n
-                if (!nTok++) { kS = i; kE = e }
+                if (!nTok++) { kS = i; kE = e; nl = 0 }
                 i = e + 1
             } else if (c == "(") {                                # a list opens
                 pd++; i++
@@ -221,10 +227,12 @@ _dictScan() (
             } else {                                              # ordinary token
                 for (j = i; j <= n; j++) {
                     cc = substr(s, j, 1)
+                    # The braces of ${T} and ${{ 2*$T }} belong to the token
+                    if (cc == "$" && substr(s, j + 1, 1) == dopen) { j = skipBlock(j + 1) - 1; continue }
                     if (cc ~ /[ \t\r\n"]/ || cc == dopen || cc == dclose || cc == term) break
                     if (substr(s, j, lc) == lcom || substr(s, j, bo) == bopen) break
                 }
-                if (!nTok++) { kS = i; kE = j - 1 }
+                if (!nTok++) { kS = i; kE = j - 1; nl = 0 }
                 i = j
             }
         }
