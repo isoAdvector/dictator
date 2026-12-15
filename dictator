@@ -1081,7 +1081,8 @@ _dictator_complete() {
             fi
             # A dictionary file. -o filenames appends "/" after a directory so the
             # path can be typed on, and a space after a file so TAB moves on.
-            local exp v m pre epre quoted
+            local exp v m pre epre quoted plain=1
+            local -a found=()
             # A "$" with no "/" yet is a variable name being typed. Complete it as
             # bash itself would, since OpenFOAM paths usually start with one.
             if [[ $cur == '$'* && $cur != */* ]]; then
@@ -1093,27 +1094,34 @@ _dictator_complete() {
                 return
             fi
             exp=$(_dictator_expand "$cur")
-            if [[ $exp == "$cur" ]]; then
+            # read, not $(...), so a path holding a space or glob character is
+            # kept as one entry rather than split or expanded
+            while IFS= read -r m; do
+                [[ -n $m ]] || continue
+                found+=( "$m" )
+                [[ $m == *[^[:alnum:]._/+,:@%=-]* ]] && plain=
+            done < <(_dictator_files "$exp")
+            if [[ $exp == "$cur" && -n $plain ]]; then
+                # Names with nothing in them to quote are left to readline
                 compopt -o filenames 2>/dev/null
-                # read, not $(...), so a path holding a space or glob character is
-                # kept as one entry rather than split or expanded
-                while IFS= read -r m; do
-                    [[ -n $m ]] && COMPREPLY+=( "$m" )
-                done < <(_dictator_files "$cur")
+                COMPREPLY=( "${found[@]}" )
             else
                 # Match on the expanded path but put the unexpanded prefix back, so
                 # the short $FOAM_TUTORIALS/... form stays on the command line. That
                 # rules out -o filenames, which would escape the "$", so the trailing
                 # "/" after a directory is appended here instead, and so is the
-                # quoting of whatever in the path is not such a variable.
-                pre=${cur%/*}/; epre=${exp%/*}/
+                # quoting of whatever in the path is not such a variable. Other names
+                # that need quoting come this way too: what readline does with them
+                # under -o filenames depends on the version, and bash 5.3 leaves a
+                # $( ) inside "..." as it is.
+                pre= epre=
+                [[ $cur == */* ]] && { pre=${cur%/*}/; epre=${exp%/*}/; }
                 _dictator_quotePath "$inQuote" "$pre" || return
                 pre=$quoted
-                while IFS= read -r m; do
-                    [[ -z $m ]] && continue
+                for m in "${found[@]}"; do
                     [[ -d $m ]] && m=$m/
                     _dictator_quote "$inQuote" "${m#"$epre"}" && COMPREPLY+=( "$pre$quoted" )
-                done < <(_dictator_files "$exp")
+                done
                 [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == */ ]] &&
                     compopt -o nospace 2>/dev/null
             fi

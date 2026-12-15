@@ -29,4 +29,8 @@ jobs:
           done
 
       - name: Run test suite
+        env:
+          # More than by default, and different ones each time
+          DICTATOR_FUZZ: 6000
+          DICTATOR_FUZZ_SEED: ${{ github.run_number }}${{ github.run_attempt }}
         run: bash test/run_tests.sh

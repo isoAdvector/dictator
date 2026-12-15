@@ -36,6 +36,7 @@ DICTATOR_TEST_AWKS="default gawk" ./test/run_tests.sh
 | `DICTATOR_TEST_AWKS` | space-separated subset of `default gawk mawk busybox bwk` |
 
 | `DICTATOR_FUZZ` | number of interactive trials, default 600     |
+| `DICTATOR_FUZZ_SEED` | which random trials, default 1           |
 
 ## Interactive completion
 

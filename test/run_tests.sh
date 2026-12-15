@@ -668,11 +668,17 @@ EOD
         complete_at 'dictator $DICTATOR_TEST_DIR/x'
         reads_back "  and the file below it" "dictator ${COMPREPLY[0]}" "" "$C/dir/$d/f"
         contains "  the variable is kept" "${COMPREPLY[0]}" '$DICTATOR_TEST_DIR/'
-        # the same without a variable, and from the whole name typed but its end
-        complete_at "dictator $(printf '%q' "$C/dir/${d%?}")"
-        in_reply "  a partial name without a variable" "$C/dir/$d"
-        complete_at "dictator $(printf '%q' "$C/dir/$d/")"
-        in_reply "  the file below it without a variable" "$C/dir/$d/f"
+        # the same without a variable, in each kind of quote, and from a name typed
+        # in full but for its end
+        reads_back "  without a variable" "dictator $C/dir/" "" "$C/dir/$d/"
+        reads_back "  in double quotes" "dictator \"$C/dir/x" '"' "$C/dir/$d/"
+        case $d in
+            *"'"*) complete_at "dictator '$C/dir/x"
+                   eq "  in single quotes it is not offered" 0 "${#COMPREPLY[@]}" ;;
+            *)     reads_back "  in single quotes" "dictator '$C/dir/x" "'" "$C/dir/$d/" ;;
+        esac
+        reads_back "  from a partial name" "dictator $(printf '%q' "$C/dir/${d%?}")" "" "$C/dir/$d/"
+        reads_back "  the file below it" "dictator $(printf '%q' "$C/dir/$d/")" "" "$C/dir/$d/f"
     done
     unset DICTATOR_TEST_DIR
     printf 'k a!b;\n' > "$f"
@@ -829,7 +835,7 @@ main() {
         printf '\n========================================================================\n'
         printf 'interactive completion, hostile dictionaries and file names\n'
         printf '========================================================================\n'
-        if python3 "$SCRIPT_DIR/fuzzCompletion.py" "$DICTATOR" "${DICTATOR_FUZZ:-600}"; then
+        if python3 "$SCRIPT_DIR/fuzzCompletion.py" "$DICTATOR" "${DICTATOR_FUZZ:-600}" "${DICTATOR_FUZZ_SEED:-1}"; then
             grand_pass=$((grand_pass + 1))
         else
             grand_fail=$((grand_fail + 1))
