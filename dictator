@@ -1001,6 +1001,24 @@ _dictator_quotePath() {
     quoted=$out
 }
 
+# Print the files and directories whose path starts with the text given. compgen
+# reads quotes, ~ and $ in what it is given as shell syntax, and which of them
+# differs between bash versions, so the directory is entered instead of passed on,
+# and a name starting with such characters is matched by the shell itself.
+_dictator_files() (
+    dir= base=$1
+    if [[ $1 == */* ]]; then
+        dir=${1%/*}/; base=${1##*/}
+        CDPATH= builtin cd -- "$dir" 2>/dev/null || return
+    fi
+    if [[ $base == *[\'\"\\\~\$\`]* ]]; then
+        set +f; shopt -u failglob; shopt -s nullglob
+        for m in "$base"*; do printf '%s\n' "$m"; done
+    else
+        compgen -f -- "$base"
+    fi | while IFS= read -r m; do printf '%s\n' "$dir$m"; done
+)
+
 # Add one name or value to COMPREPLY. The style is a quoting context as above, or
 # "whole" to put '...' around it, or "open" to leave the closing quote off. Text
 # holding a ' cannot go inside '...', so there it is escaped instead.
@@ -1081,7 +1099,7 @@ _dictator_complete() {
                 # kept as one entry rather than split or expanded
                 while IFS= read -r m; do
                     [[ -n $m ]] && COMPREPLY+=( "$m" )
-                done < <(compgen -f -- "$cur")
+                done < <(_dictator_files "$cur")
             else
                 # Match on the expanded path but put the unexpanded prefix back, so
                 # the short $FOAM_TUTORIALS/... form stays on the command line. That
@@ -1095,7 +1113,7 @@ _dictator_complete() {
                     [[ -z $m ]] && continue
                     [[ -d $m ]] && m=$m/
                     _dictator_quote "$inQuote" "${m#"$epre"}" && COMPREPLY+=( "$pre$quoted" )
-                done < <(compgen -f -- "$exp")
+                done < <(_dictator_files "$exp")
                 [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == */ ]] &&
                     compopt -o nospace 2>/dev/null
             fi

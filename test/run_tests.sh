@@ -668,6 +668,11 @@ EOD
         complete_at 'dictator $DICTATOR_TEST_DIR/x'
         reads_back "  and the file below it" "dictator ${COMPREPLY[0]}" "" "$C/dir/$d/f"
         contains "  the variable is kept" "${COMPREPLY[0]}" '$DICTATOR_TEST_DIR/'
+        # the same without a variable, and from the whole name typed but its end
+        complete_at "dictator $(printf '%q' "$C/dir/${d%?}")"
+        in_reply "  a partial name without a variable" "$C/dir/$d"
+        complete_at "dictator $(printf '%q' "$C/dir/$d/")"
+        in_reply "  the file below it without a variable" "$C/dir/$d/f"
     done
     unset DICTATOR_TEST_DIR
     printf 'k a!b;\n' > "$f"
@@ -818,6 +823,20 @@ main() {
         printf '\n  %s: %d passed, %d failed\n' "$label" "$p" "$f"
         grand_pass=$((grand_pass + p)); grand_fail=$((grand_fail + f))
     done
+
+    # The same attacks typed into a real interactive bash, where readline has a say
+    if command -v python3 >/dev/null 2>&1; then
+        printf '\n========================================================================\n'
+        printf 'interactive completion, hostile dictionaries and file names\n'
+        printf '========================================================================\n'
+        if python3 "$SCRIPT_DIR/fuzzCompletion.py" "$DICTATOR" "${DICTATOR_FUZZ:-600}"; then
+            grand_pass=$((grand_pass + 1))
+        else
+            grand_fail=$((grand_fail + 1))
+        fi
+    else
+        printf '\nskipped: the interactive completion test needs python3\n'
+    fi
 
     printf '\n========================================================================\n'
     printf 'TOTAL: %d passed, %d failed\n' "$grand_pass" "$grand_fail"

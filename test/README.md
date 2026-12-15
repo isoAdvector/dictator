@@ -35,6 +35,17 @@ DICTATOR_TEST_AWKS="default gawk" ./test/run_tests.sh
 | `QUIET=1` | hide the per-check `ok` lines; show FAIL/notes  |
 | `DICTATOR_TEST_AWKS` | space-separated subset of `default gawk mawk busybox bwk` |
 
+| `DICTATOR_FUZZ` | number of interactive trials, default 600     |
+
+## Interactive completion
+
+`fuzzCompletion.py` (python3, run by the suite when available) types into real
+interactive bash sessions: it makes dictionaries and files with random hostile
+text in them, such as `'$(touch PWN)'`, presses TAB, then Enter, and fails if
+any of that text was run. It also fails if TAB hardly ever offered anything,
+since the test would then prove nothing. A failure prints the seed and the keys
+typed; `fuzzCompletion.py <dictator> <trials> <seed>` repeats it.
+
 ## Exit status
 
 | code | meaning                                    |
