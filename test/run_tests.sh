@@ -629,6 +629,85 @@ EOD
     complete_at "dictator $f wordEntry "
     in_reply "value slot seeds a word value" "kOmegaSST"
 
+    section "hostile input - what completion puts on the line stays plain text"
+    # Every candidate is read back by the shell as it would be on Enter: it has to
+    # come back as one word, equal to the text in the file, with nothing executed.
+    # args: <description> <line up to the cursor> <quote to close it with> <expected>
+    reads_back() {
+        local word n=0 got
+        complete_at "$2"
+        for word in "${COMPREPLY[@]}"; do
+            n=$((n + 1))
+            got="$(cd "$C" && eval "set -- $3$word$3" 2>&1 && printf '%s|%s' "$#" "$1")"
+            eq "$1" "1|$4" "$got"
+        done
+        [ "$n" -gt 0 ] || _bad "$1" "nothing was offered"
+    }
+    C="$(fresh)"; f="$C/hostile"; mkdir "$C/dir"
+    export DICTATOR_TEST_DIR="$C/dir"
+    for d in "a'\$(touch PWN)'" 'a`touch PWN`' "a'|touch PWN|'" 'a"$(touch PWN)"b' \
+             "a'"$'\n'"touch PWN"$'\n'"'" 'a\$(touch PWN)' "\$'a'\$(touch PWN)'" '${x} *'; do
+        printf 'k %s;\n' "$d" > "$f"
+        reads_back "value [${d//$'\n'/^J}]" "dictator $f k " "" "$d"
+        reads_back "  inside double quotes" "dictator $f k \"" '"' "$d"
+        case $d in
+            *"'"*) complete_at "dictator $f k '"
+                   eq "  inside single quotes it is not offered" 0 "${#COMPREPLY[@]}" ;;
+            *)     reads_back "  inside single quotes" "dictator $f k '" "'" "$d" ;;
+        esac
+    done
+    for d in "kk'\$(touch\${IFS}PWN)'" 'kk`touch${IFS}PWN`' "\"k'\$(touch PWN);'\"" 'k&touch${IFS}PWN&'; do
+        printf '%s 1;\n' "$d" > "$f"
+        reads_back "name [$d]" "dictator $f " "" "$d"
+        reads_back "  from a partial word" "dictator $f $(printf '%q' "${d:0:1}")" "" "$d"
+        reads_back "  inside double quotes" "dictator $f \"" '"' "$d"
+    done
+    for d in 'x;touch PWN;' 'x$(touch PWN)' "x'\$(touch PWN)'" 'x`touch PWN`' 'x y'; do
+        rm -rf "$C/dir"; mkdir -p "$C/dir/$d"; : > "$C/dir/$d/f"
+        reads_back "path [$d]" 'dictator $DICTATOR_TEST_DIR/x' "" "$C/dir/$d/"
+        complete_at 'dictator $DICTATOR_TEST_DIR/x'
+        reads_back "  and the file below it" "dictator ${COMPREPLY[0]}" "" "$C/dir/$d/f"
+        contains "  the variable is kept" "${COMPREPLY[0]}" '$DICTATOR_TEST_DIR/'
+    done
+    unset DICTATOR_TEST_DIR
+    printf 'k a!b;\n' > "$f"
+    complete_at "dictator $f k \""
+    eq "a ! is not offered where history would expand it" 0 "${#COMPREPLY[@]}"
+    COMP_TYPE=42 complete_at "dictator $f "
+    eq "insert-completions gets nothing" 0 "${#COMPREPLY[@]}"
+    eq "nothing was executed" "" "$(find "$C" -name PWN)"
+
+    section "hostile input - files and their names"
+    # awk takes an operand like nx=20/dict for an assignment, and used to read
+    # standard input in its place: -add then replaced the file by the new entry
+    mkdir "$C/nx=20"; printf 'a 1;\nb 2;\n' > "$C/nx=20/dict"
+    OUT="$(cd "$C" && listDictEntries nx=20/dict </dev/null)"
+    eq "a path with = is listed" "a b" "$(echo $OUT)"
+    (cd "$C" && dictator nx=20/dict a 5 </dev/null >/dev/null)
+    eq "a path with = is set in place" "a 5;|b 2;|" "$(tr '\n' '|' < "$C/nx=20/dict")"
+    (cd "$C" && deleteDictEntry nx=20/dict a </dev/null)
+    eq "a path with = loses only what is deleted" "b 2;|" "$(tr '\n' '|' < "$C/nx=20/dict")"
+    for d in -add -rf 'a b' '*' 'x;touch PWN;' "it's"; do
+        [ "$d" = -add ] && continue                  # taken by setDictEntry as its option
+        printf 'a 1;\nb 2;\n' > "$C/$d"
+        (cd "$C" && setDictEntry "$d" a 5 && deleteDictEntry "$d" b) 2>"$WORK/err"
+        eq "a file named [$d] can be edited" "a 5;" "$(cat "$C/$d")"
+    done
+    # the line offered for undoing a deletion gets pasted, so it must be quoted
+    OUT="$(cd "$C" && dictator 'x;touch PWN;' a -delete)"
+    contains "the restore line quotes the file name" "$OUT" "dictator 'x;touch PWN;' a 5"
+    (cd "$C" && eval "${OUT#*restore with: }" >/dev/null)
+    eq "and puts the entry back" 5 "$(getDictEntry "$C/x;touch PWN;" a)"
+    eq "nothing was executed" "" "$(find "$C" -name PWN)"
+
+    # a symlink left at a guessable temporary name must not be followed
+    echo precious > "$C/victim"; mkdir "$C/shared"; printf 'a 1;\nb 2;\n' > "$C/shared/d"
+    ln -s ../victim "$C/shared/d.setDictEntry.$$"; ln -s ../victim "$C/shared/d.deleteDictEntry.$$"
+    setDictEntry "$C/shared/d" a 5; deleteDictEntry "$C/shared/d" b
+    eq "a planted symlink is not followed" precious "$(cat "$C/victim")"
+    eq "and the edits were made" "a 5;" "$(cat "$C/shared/d")"
+    eq "no temporary file is left behind" 3 "$(ls "$C/shared" | wc -l | tr -d ' ')"
+
     section "standard values - lookup"
     C="$(fresh)"; f="$C/system/controlDict"
     run _dictator_optionsOf "$f" writeControl

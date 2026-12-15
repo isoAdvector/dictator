@@ -79,6 +79,10 @@ _dictScan() (
     # than -v so that awk does not interpret backslash escapes in them: a quoted
     # key such as divSchemes."div\(phi,U\)" carries backslashes, and how -v mangles
     # them differs between awk implementations.
+    #
+    # The file is redirected rather than named as an operand, because awk takes an
+    # operand such as nx=20/system/controlDict for a variable assignment and then
+    # reads standard input in place of the file.
     target="$entry" \
     awk -v mode="$mode" -v add="${4:-}" \
         -v term="$term" -v dopen="$dopen" -v dclose="$dclose" \
@@ -336,8 +340,15 @@ _dictScan() (
         if (value == "") while (e >= 1 && substr(s, e, 1) ~ /[ \t]/) e--
         printf "%s%s%s%s", substr(s, 1, e),
                (value != "" && vS > vE ? " " : ""), value, substr(s, vE + 1)
-    }' "$file"
+    }' < "$file"
 )
+
+
+# Create the temporary file a dictionary is rewritten through, and print its name.
+# mktemp picks a name nobody can predict and refuses one that exists, so in a
+# directory others can write to, nobody can leave a symlink there for the rewrite
+# to follow into another file.
+_dictTemp() ( mktemp -- "$1.XXXXXX" )
 
 
 # Print every entry path in a dictionary file
@@ -374,21 +385,21 @@ setDictEntry() (
     [ "$1" = "-add" ] && { addMissing=1; shift; }
     [ $# -eq 3 ] || { echo "Usage: setDictEntry [-add] <file> <entry.path> <value>" >&2; return 1; }
 
-    tmp="$1.setDictEntry.$$"
+    tmp=$(_dictTemp "$1.setDictEntry") || { echo "    could not write $1" >&2; return 1; }
     newValue="$3" _dictScan set "$1" "$2" "$addMissing" > "$tmp"
     status=$?
     if [ $status -eq 0 ] || [ $status -eq 2 ]; then
         # Writing through cat rather than mv keeps the file's mode and ownership.
         # A read-only file fails here, and that must not be reported as a success.
-        if cat "$tmp" > "$1"; then
-            rm -f "$tmp"
+        if cat -- "$tmp" > "$1"; then
+            rm -f -- "$tmp"
             return $status
         fi
         echo "    could not write $1" >&2
-        rm -f "$tmp"
+        rm -f -- "$tmp"
         return 1
     fi
-    rm -f "$tmp"
+    rm -f -- "$tmp"
     echo "    in file: $1" >&2
     return 1
 )
@@ -402,21 +413,21 @@ setDictEntry() (
 deleteDictEntry() (
     [ $# -eq 2 ] || { echo "Usage: deleteDictEntry <file> <entry.path>" >&2; return 1; }
 
-    tmp="$1.deleteDictEntry.$$"
+    tmp=$(_dictTemp "$1.deleteDictEntry") || { echo "    could not write $1" >&2; return 1; }
     _dictScan delete "$1" "$2" > "$tmp"
     status=$?
     if [ $status -eq 0 ]; then
         # Writing through cat rather than mv keeps the file's mode and ownership.
         # A read-only file fails here, and that must not be reported as a success.
-        if cat "$tmp" > "$1"; then
-            rm -f "$tmp"
+        if cat -- "$tmp" > "$1"; then
+            rm -f -- "$tmp"
             return 0
         fi
         echo "    could not write $1" >&2
-        rm -f "$tmp"
+        rm -f -- "$tmp"
         return 1
     fi
-    rm -f "$tmp"
+    rm -f -- "$tmp"
     echo "    in file: $1" >&2
     return 1
 )
@@ -450,7 +461,7 @@ _dictator_delete() (
     fi
     deleteDictEntry "$1" "$2" || return 1
     echo "Deleted $2 = $value from $1"
-    echo "  restore with: dictator $1 $(_dictator_shquote "$2") $(_dictator_shquote "$value")"
+    echo "  restore with: dictator $(_dictator_shquote "$1") $(_dictator_shquote "$2") $(_dictator_shquote "$value")"
 )
 
 
@@ -942,7 +953,76 @@ _dictator_expand() {
     printf '%s' "$w"
 }
 
+# Everything completion puts on the command line comes from a file or a file name,
+# neither of which may be the user's own work, and the next Enter runs that line.
+# So all of it passes through here, and is written so that the shell reads it back
+# as the plain text it is: no $( ), backquote, ; or quote in it can take effect.
+#
+#   _dictator_quote <context> <text>
+#
+# The context is the quote the text goes inside, ' or ", or empty for none. The
+# result is left in the caller's variable "quoted". Returns 1 for text that cannot
+# be written safely there, which is then not offered: a ' inside '...', and a !
+# where history expansion would still see it.
+_dictator_quote() {
+    local i ch
+    quoted=
+    case $1 in
+        "'") [[ $2 == *"'"* ]] && return 1
+             quoted=$2 ;;
+        '"') [[ $2 == *'!'* ]] && return 1
+             for (( i = 0; i < ${#2}; i++ )); do
+                 ch=${2:i:1}
+                 case $ch in '\'|'"'|'$'|'`') quoted+='\' ;; esac
+                 quoted+=$ch
+             done ;;
+        *)   printf -v quoted '%q' "$2"
+             [[ $2 == *'!'* && $quoted == "$'"* ]] && return 1 ;;
+    esac
+    return 0
+}
+
+# The same for a path, where a leading ~ and any $VAR or ${VAR} are kept as they
+# are, so that $FOAM_TUTORIALS/... stays short. Expanding a variable runs nothing.
+_dictator_quotePath() {
+    local rest=$2 out= lit
+    [[ -z $1 && $rest == '~'* ]] && { out='~'; rest=${rest#\~}; }
+    while [[ -n $rest ]]; do
+        if [[ $1 != "'" && $rest =~ ^(\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$[A-Za-z_][A-Za-z0-9_]*) ]]; then
+            out+=${BASH_REMATCH[0]}
+            rest=${rest:${#BASH_REMATCH[0]}}
+        else
+            lit=${rest:1}; lit=${rest:0:1}${lit%%\$*}      # up to the next $
+            rest=${rest:${#lit}}
+            _dictator_quote "$1" "$lit" || return 1
+            out+=$quoted
+        fi
+    done
+    quoted=$out
+}
+
+# Add one name or value to COMPREPLY. The style is a quoting context as above, or
+# "whole" to put '...' around it, or "open" to leave the closing quote off. Text
+# holding a ' cannot go inside '...', so there it is escaped instead.
+_dictator_offer() {
+    local quoted
+    case $1 in
+        whole|open)
+            if [[ $2 == *"'"* ]]; then
+                _dictator_quote '' "$2" && COMPREPLY+=( "$quoted" )
+            elif [[ $1 == whole ]]; then COMPREPLY+=( "'$2'" )
+            else                         COMPREPLY+=( "'$2" )
+            fi ;;
+        *)  _dictator_quote "$1" "$2" && COMPREPLY+=( "$quoted" ) ;;
+    esac
+}
+
 _dictator_complete() {
+    COMPREPLY=()
+    # Readline's insert-completions (M-*) puts every candidate on the line at once,
+    # which makes no sense here and would pair up quotes meant to be alternatives
+    [[ ${COMP_TYPE:-} == 42 ]] && return
+
     # Two readline facts shape this function. First, COMP_WORDS is split on
     # COMP_WORDBREAKS, which contains "(" and ":", so a name like
     # divSchemes.div(rhoPhi,U) is torn apart; the line is re-parsed here instead.
@@ -974,7 +1054,6 @@ _dictator_complete() {
     file=$(_dictator_expand "${args[1]}")   # so $FOAM_TUTORIALS/... names a file
     local inQuote=$quote                  # a quote is still open on this word
     local raw="$cur"                      # the parser already removed any escaping
-    COMPREPLY=()
 
     case $(( ${#args[@]} - 1 )) in
         1)  # A leading dash here asks the command about itself, not about a file.
@@ -984,7 +1063,7 @@ _dictator_complete() {
             fi
             # A dictionary file. -o filenames appends "/" after a directory so the
             # path can be typed on, and a space after a file so TAB moves on.
-            local exp v m pre epre
+            local exp v m pre epre quoted
             # A "$" with no "/" yet is a variable name being typed. Complete it as
             # bash itself would, since OpenFOAM paths usually start with one.
             if [[ $cur == '$'* && $cur != */* ]]; then
@@ -1007,12 +1086,15 @@ _dictator_complete() {
                 # Match on the expanded path but put the unexpanded prefix back, so
                 # the short $FOAM_TUTORIALS/... form stays on the command line. That
                 # rules out -o filenames, which would escape the "$", so the trailing
-                # "/" after a directory is appended here instead.
+                # "/" after a directory is appended here instead, and so is the
+                # quoting of whatever in the path is not such a variable.
                 pre=${cur%/*}/; epre=${exp%/*}/
+                _dictator_quotePath "$inQuote" "$pre" || return
+                pre=$quoted
                 while IFS= read -r m; do
                     [[ -z $m ]] && continue
                     [[ -d $m ]] && m=$m/
-                    COMPREPLY+=( "$pre${m#"$epre"}" )
+                    _dictator_quote "$inQuote" "${m#"$epre"}" && COMPREPLY+=( "$pre$quoted" )
                 done < <(compgen -f -- "$exp")
                 [[ ${#COMPREPLY[@]} -eq 1 && ${COMPREPLY[0]} == */ ]] &&
                     compopt -o nospace 2>/dev/null
@@ -1053,14 +1135,14 @@ _dictator_complete() {
             [[ -n $open ]] && compopt -o noquote 2>/dev/null
 
             for c in "${lvl[@]}"; do
-                if   [[ -n $inQuote ]];                            then COMPREPLY+=( "$c" )
+                if   [[ -n $inQuote ]];                            then _dictator_offer "$inQuote" "$c"
                 # A sole leaf ends the word, so it also gets the closing quote;
                 # after a sub-dict, or while the list is still ambiguous, the
                 # quote stays open for the next TAB.
-                elif [[ -n $open && ${#lvl[@]} -eq 1 && $c != *. ]]; then COMPREPLY+=( "'$c'" )
-                elif [[ -n $open ]];                               then COMPREPLY+=( "'$c" )
-                elif [[ -z $cur && $c == *[^A-Za-z0-9._/-]* ]];    then COMPREPLY+=( "'$c'" )
-                else                                                    COMPREPLY+=( "$(printf '%q' "$c")" )
+                elif [[ -n $open && ${#lvl[@]} -eq 1 && $c != *. ]]; then _dictator_offer whole "$c"
+                elif [[ -n $open ]];                               then _dictator_offer open "$c"
+                elif [[ -z $cur && $c == *[^A-Za-z0-9._/-]* ]];    then _dictator_offer whole "$c"
+                else                                                    _dictator_offer '' "$c"
                 fi
             done
             # A lone sub-dict must not get a space after it, so TAB can step inside
@@ -1101,9 +1183,9 @@ _dictator_complete() {
             [[ -n $inQuote || -z $cur ]] && compopt -o noquote 2>/dev/null
             for c in "${vals[@]}"; do
                 [[ $c == "$raw"* ]] || continue
-                if   [[ -n $inQuote ]];                         then COMPREPLY+=( "$c" )
-                elif [[ -z $cur && $c == *[^A-Za-z0-9._/-]* ]]; then COMPREPLY+=( "'$c'" )
-                else                                                 COMPREPLY+=( "$(printf '%q' "$c")" )
+                if   [[ -n $inQuote ]];                         then _dictator_offer "$inQuote" "$c"
+                elif [[ -z $cur && $c == *[^A-Za-z0-9._/-]* ]]; then _dictator_offer whole "$c"
+                else                                                 _dictator_offer '' "$c"
                 fi
             done
             ;;

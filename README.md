@@ -343,6 +343,34 @@ dialect is six tokens, so another brace-and-terminator format is a one-line
 addition; formats that express nesting through indentation, such as YAML, do not
 fit this model.
 
+## Security
+
+dictator is a shell script that you source, so it runs with your permissions.
+What it does with them is limited, and easy to check in the script:
+
+- It reads the dictionary you name, and writes only when you set or delete an
+  entry: that file, by way of a temporary file beside it.
+- It has no network access, needs no root, and contains no `eval`. The programs
+  it runs are `awk`, `sed`, `cat`, `cksum`, `tr`, `mktemp`, `rm`, `git log` on
+  its own directory, and your pager.
+- It treats dictionaries as text. `#calc`, `#codeStream` and the like are shown,
+  never evaluated.
+
+A dictionary or a file name from somebody else may hold text meant to be run by
+your shell, such as `$(command)`. TAB quotes whatever it puts on the command line
+so that the shell takes it as plain text, and so does the line that `-delete`
+prints for restoring an entry. The test suite checks this.
+
+What dictator does not protect against:
+
+- **Running an untrusted case.** OpenFOAM dictionaries can hold C++ code, which
+  OpenFOAM compiles and runs. Read through a case before you run it.
+- **Values passed on by your own scripts.** `setDictEntry` writes the value as it
+  is, so one holding `;` can add further entries. Check untrusted values first.
+- **Changes to dictator itself.** Whoever can write to the directory you source it
+  from can run commands as you. Keep it writable by you only, and look at
+  `git diff` when you update. `dictator -version` tells which files are loaded.
+
 ## Which revision is this
 
 ```
